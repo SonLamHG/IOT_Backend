@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8" />
+    <title>AI Dashboard - ESP32-CAM</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+        body {font-family: system-ui, Arial, sans-serif; background:#111; color:#eee; margin:0; padding:1rem;}
+        .container {max-width: 1200px; margin: 0 auto;}
+        h1 {color: #4fc3f7; margin-bottom: 2rem;}
+        .grid {display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-bottom: 2rem;}
+        .panel {background: #222; border-radius: 8px; padding: 1.5rem; border: 1px solid #333;}
+        .panel h2 {margin-top: 0; color: #81c784;}
+        .controls {display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap;}
+        button {background: #1976d2; color: white; border: none; padding: 0.7rem 1.2rem; border-radius: 4px; cursor: pointer; font-size: 0.9rem;}
+        button:hover {background: #1565c0;}
+        button.danger {background: #d32f2f;}
+        button.danger:hover {background: #c62828;}
+        button.success {background: #388e3c;}
+        button.success:hover {background: #2e7d32;}
+        select {background: #333; color: #eee; border: 1px solid #555; padding: 0.5rem; border-radius: 4px;}
+        .status {margin: 1rem 0; padding: 0.7rem; border-radius: 4px; font-weight: bold;}
+        .status.success {background: #1b5e20; color: #4caf50;}
+        .status.error {background: #b71c1c; color: #f44336;}
+        .status.info {background: #0d47a1; color: #2196f3;}
+        .frame-container {display: flex; gap: 1rem; align-items: flex-start;}
+        .frame-box {flex: 1; background: #000; border: 2px solid #333; border-radius: 8px; padding: 0.5rem; text-align: center;}
+        img.frame {max-width: 100%; height: auto; border-radius: 4px;}
+        .results {background: #333; padding: 1rem; border-radius: 4px; font-family: 'Courier New', monospace; font-size: 0.85rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto;}
+        .processors {display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap;}
+        .processor-tag {background: #424242; padding: 0.3rem 0.7rem; border-radius: 15px; font-size: 0.8rem;}
+        .processor-tag.active {background: #4caf50;}
+        .stats {display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1rem; margin-top: 1rem;}
+        .stat-item {background: #333; padding: 0.8rem; border-radius: 4px; text-align: center;}
+        .stat-value {font-size: 1.2rem; font-weight: bold; color: #4fc3f7;}
+        .log {height: 150px; overflow-y: auto; background: #000; padding: 0.5rem; border-radius: 4px; font-family: monospace; font-size: 0.8rem;}
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>🤖 AI Dashboard - ESP32-CAM</h1>
+    
+    <div class="grid">
+        <!-- Stream Control Panel -->
+        <div class="panel">
+            <h2>📹 Stream Control</h2>
+            <div class="controls">
+                <button onclick="startStream()">Bắt đầu Stream</button>
+                <button onclick="stopStream()" class="danger">Dừng Stream</button>
+                <button onclick="getCurrentFrame()">Lấy Frame</button>
+            </div>
+            <div id="stream-status" class="status info">Chưa bắt đầu</div>
+            <p><strong>Stream URL:</strong> {{ stream_url }}</p>
+        </div>
+        
+        <!-- AI Processing Panel -->
+        <div class="panel">
+            <h2>🧠 AI Processing</h2>
+            <div class="processors">
+                {% for processor in available_processors %}
+                <span class="processor-tag" data-processor="{{ processor }}">{{ processor }}</span>
+                {% endfor %}
+            </div>
+            <div class="controls">
+                <select id="processor-select">
+                    {% for processor in available_processors %}
+                    <option value="{{ processor }}">{{ processor }}</option>
+                    {% endfor %}
+                </select>
+                <button onclick="processCurrentFrame()">Xử lý Frame (force)</button>
+                <button onclick="toggleRealtime()" id="realtime-btn">Bắt đầu Real-time</button>
+            </div>
+            <div class="controls">
+                <button onclick="startProcessingManager()" class="success" id="pm-start-btn">Start Processing Nền</button>
+                <button onclick="stopProcessingManager()" class="danger" id="pm-stop-btn">Stop Processing Nền</button>
+                <button onclick="refreshStatus()">Trạng thái</button>
+            </div>
+            <div id="ai-status" class="status info">Sẵn sàng</div>
+            <div id="pm-status" class="status info">Processing manager chưa chạy</div>
+        </div>
+    </div>
+    
+    <!-- Frame Display -->
+    <div class="panel">
+        <h2>🖼️ Video & AI Results</h2>
+        <div class="frame-container">
+            <div class="frame-box">
+                <h3>Original Frame</h3>
+                <img id="original-frame" class="frame" src="/ai/frame/" alt="Current frame" />
+            </div>
+            <div class="frame-box">
+                <h3>AI Processed</h3>
+                <img id="processed-frame" class="frame" alt="AI processed frame" />
+                <div id="processed-info" style="font-size:0.75rem; color:#aaa; margin-top:.25rem;"></div>
+            </div>
+        </div>
+        
+        <div class="stats">
+            <div class="stat-item">
+                <div class="stat-value" id="processing-time">--</div>
+                <div>Processing Time (ms)</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value" id="detection-count">--</div>
+                <div>Detections</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-value" id="fps-counter">--</div>
+                <div>FPS</div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Results Panel -->
+    <div class="panel">
+        <h2>📊 AI Results</h2>
+        <div id="ai-results" class="results">Chưa có kết quả...</div>
+        
+        <h3>System Log</h3>
+        <div id="system-log" class="log"></div>
+    </div>
+</div>
+
+<script>
+let realtimeInterval = null;
+let fpsCounter = 0;
+let fpsStart = Date.now();
+let cachePollInterval = null;
+
+function log(message) {
+    const logEl = document.getElementById('system-log');
+    const timestamp = new Date().toLocaleTimeString();
+    logEl.innerHTML += `[${timestamp}] ${message}\n`;
+    logEl.scrollTop = logEl.scrollHeight;
+}
+
+function updateStatus(elementId, message, type = 'info') {
+    const el = document.getElementById(elementId);
+    el.textContent = message;
+    el.className = `status ${type}`;
+}
+
+async function startStream() {
+    try {
+        const response = await fetch('/ai/start/');
+        const data = await response.json();
+        updateStatus('stream-status', data.message, data.status === 'success' ? 'success' : 'error');
+        log(`Stream: ${data.message}`);
+    } catch (error) {
+        updateStatus('stream-status', 'Lỗi kết nối: ' + error.message, 'error');
+        log(`Lỗi start stream: ${error.message}`);
+    }
+}
+
+async function stopStream() {
+    try {
+        const response = await fetch('/ai/stop/');
+        const data = await response.json();
+        updateStatus('stream-status', data.message, data.status === 'success' ? 'success' : 'error');
+        log(`Stream: ${data.message}`);
+    } catch (error) {
+        updateStatus('stream-status', 'Lỗi kết nối: ' + error.message, 'error');
+        log(`Lỗi stop stream: ${error.message}`);
+    }
+}
+
+function getCurrentFrame() {
+    const img = document.getElementById('original-frame');
+    img.src = '/ai/frame/?t=' + Date.now();
+    log('Đã refresh frame');
+}
+
+async function processCurrentFrame(force=true) {
+    try {
+        updateStatus('ai-status', 'Đang xử lý...', 'info');
+        const processor = document.getElementById('processor-select').value;
+        
+        const url = `/ai/api/process/?processor=${processor}&annotate=true${force ? '&force=true' : ''}`;
+        const response = await fetch(url);
+        const data = await response.json();
+        
+        if (data.status === 'success') {
+            document.getElementById('ai-results').textContent = JSON.stringify(data.results, null, 2);
+            
+            // Update stats
+            const processingTime = Math.round((data.results.metadata?.processing_time || 0) * 1000);
+            const detectionCount = data.results.detections?.length || 0;
+            
+            document.getElementById('processing-time').textContent = processingTime;
+            document.getElementById('detection-count').textContent = detectionCount;
+            
+            // Show annotated frame if available
+            if (data.results.annotated_frame) {
+                document.getElementById('processed-frame').src = 'data:image/jpeg;base64,' + data.results.annotated_frame;
+                document.getElementById('processed-info').textContent = data.cached ? `Cache age: ${ (data.age||0).toFixed(2)}s` : 'Processed fresh';
+            } else if (data.cached) {
+                document.getElementById('processed-info').textContent = 'Cache không có annotated_frame';
+            }
+            
+            updateStatus('ai-status', `Xử lý thành công - ${detectionCount} phát hiện`, 'success');
+            log(`AI: ${detectionCount} detections, ${processingTime}ms`);
+            
+            // Update FPS counter
+            fpsCounter++;
+            const elapsed = (Date.now() - fpsStart) / 1000;
+            if (elapsed >= 1) {
+                document.getElementById('fps-counter').textContent = (fpsCounter / elapsed).toFixed(1);
+                fpsCounter = 0;
+                fpsStart = Date.now();
+            }
+            
+        } else {
+            updateStatus('ai-status', 'Lỗi: ' + data.error, 'error');
+            log(`Lỗi AI: ${data.error}`);
+        }
+    } catch (error) {
+        updateStatus('ai-status', 'Lỗi kết nối: ' + error.message, 'error');
+        log(`Lỗi process frame: ${error.message}`);
+    }
+}
+
+function toggleRealtime() {
+    const btn = document.getElementById('realtime-btn');
+    
+    if (realtimeInterval) {
+        clearInterval(realtimeInterval);
+        realtimeInterval = null;
+        btn.textContent = 'Bắt đầu Real-time';
+        btn.className = '';
+        log('Dừng real-time processing');
+    } else {
+        realtimeInterval = setInterval(() => {
+            processCurrentFrame(false); // dùng cache nếu có
+            getCurrentFrame();
+        }, 700); // ~1.4 FPS
+        btn.textContent = 'Dừng Real-time';
+        btn.className = 'danger';
+        log('Bắt đầu real-time processing');
+    }
+}
+
+async function startProcessingManager() {
+    try {
+        const resp = await fetch('/ai/api/processing/start/?interval=0.6');
+        const data = await resp.json();
+        updateStatus('pm-status', data.message + ` (interval=${data.interval}s)`, 'success');
+        log('Processing manager started');
+        startCachePolling();
+    } catch(e){
+        updateStatus('pm-status', 'Lỗi start PM: ' + e.message, 'error');
+    }
+}
+
+async function stopProcessingManager() {
+    try {
+        const resp = await fetch('/ai/api/processing/stop/');
+        const data = await resp.json();
+        updateStatus('pm-status', data.message, 'info');
+        stopCachePolling();
+    } catch(e){
+        updateStatus('pm-status', 'Lỗi stop PM: ' + e.message, 'error');
+    }
+}
+
+async function refreshStatus(){
+    try {
+        const resp = await fetch('/ai/api/processing/status/');
+        const data = await resp.json();
+        if (data.running){
+            updateStatus('pm-status', 'Đang chạy - cache: ' + JSON.stringify(data.cache), 'success');
+        } else {
+            updateStatus('pm-status', 'Đang dừng', 'info');
+        }
+    } catch(e){
+        updateStatus('pm-status', 'Lỗi status: ' + e.message, 'error');
+    }
+}
+
+function startCachePolling(){
+    if (cachePollInterval) return;
+    cachePollInterval = setInterval(() => {
+        const processor = document.getElementById('processor-select').value;
+        processCurrentFrame(false); // sử dụng cache
+    }, 1500);
+}
+
+function stopCachePolling(){
+    if (cachePollInterval){
+        clearInterval(cachePollInterval);
+        cachePollInterval = null;
+    }
+}
+
+// Auto start processing nền sau khi load trang
+window.addEventListener('load', () => {
+    startProcessingManager();
+    setTimeout(() => refreshStatus(), 1500);
+});
+
+// Auto refresh frame every 2 seconds
+setInterval(getCurrentFrame, 2000);
+
+// Load initial frame
+getCurrentFrame();
+log('AI Dashboard initialized');
+</script>
+</body>
+</html>
